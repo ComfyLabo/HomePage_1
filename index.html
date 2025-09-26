@@ -75,6 +75,32 @@ body{
 .cat-badge{display:flex; align-items:center; gap:6px; padding:6px 8px; border-radius:999px; background:var(--chip); color:var(--brand); border:1px solid var(--border)}
 .cat-badge svg{width:18px; height:18px}
 
+
+/* PROFILE */
+.profile{max-width:980px; margin:40px auto; padding:20px; background:var(--card); border:1px solid var(--border); border-radius:14px; box-shadow:0 6px 18px rgba(0,0,0,0.04);}
+.profile .inner{display:flex; gap:20px; align-items:center; flex-wrap:wrap; color:var(--text);}
+.profile img.avatar{border-radius:50%; width:120px; height:120px; object-fit:cover; border:2px solid var(--brand-ghost); box-shadow:0 4px 12px rgba(0,0,0,0.08);}
+.profile h2{margin:0 0 8px; font-size:20px; color:var(--brand);}
+.profile p{margin:0 0 10px; color:var(--muted);}
+.profile .links{font-size:14px; color:var(--muted);}
+.profile .links a{color:var(--brand); margin-right:8px; font-weight:600;}
+.profile .links a:hover{text-decoration:underline;}
+
+/* コメント欄 */
+.comments{margin-top:30px;}
+.comment{border-top:1px solid var(--border); padding:10px 0;}
+.comment:first-child{border-top:none;}
+.comment small{color:var(--muted);}
+.comment-form{display:flex; flex-direction:column; gap:10px; margin-top:10px;}
+.comment-form input,.comment-form textarea{padding:10px; border:1px solid var(--border); border-radius:6px; background:var(--card); color:var(--text);}
+.comment-form textarea{min-height:120px; resize:vertical;}
+.comment-form button{align-self:flex-end; padding:10px 16px; border:none; border-radius:6px; background:var(--brand); color:#fff; cursor:pointer;}
+.comment-form button:hover{opacity:0.9;}
+
+/* いいねボタン */
+.like-btn{margin-top:20px; cursor:pointer; font-size:18px; user-select:none; display:inline-flex; align-items:center;}
+.like-btn span{margin-left:6px; font-weight:bold;}
+
 /* TAGS */
 .tags{max-width:980px; margin:6px auto 0; padding:0 16px 10px; display:flex; flex-wrap:wrap; gap:8px}
 .tag{
@@ -182,6 +208,23 @@ a:hover{text-decoration:underline}
   </div>
   <div class="tags" id="tagBar" aria-label="タグ一覧"></div>
 </header>
+
+
+<!-- ========== PROFILE ========== -->
+<section class="profile">
+  <div class="inner">
+    <img src="https://placekitten.com/120/120" alt="三毛猫" class="avatar">
+    <div>
+      <h2>ComfyLabo 管理人</h2>
+      <p>サラリーマンしながら暗号資産にコツコツ投資。副業と自由なライフスタイルを目指す実験ブログ。</p>
+      <div class="links">
+        <a href="https://x.com/" target="_blank" rel="noopener">🐦 X</a> ・ 
+        <a href="https://github.com/" target="_blank" rel="noopener">💻 GitHub</a> ・ 
+        <a href="https://comfylabo.com/wp/" target="_blank" rel="noopener">📝 Blog</a>
+      </div>
+    </div>
+  </div>
+</section>
 
 <!-- ========== MAIN ========== -->
 <main class="main" id="app">
@@ -296,6 +339,26 @@ function makeOGImage(title){
       fill='white' font-size='48' font-family='sans-serif'>${title}</text>
   </svg>`;
   return "data:image/svg+xml;base64," + btoa(unescape(encodeURIComponent(svg)));
+}
+
+/* =======================
+   リアクション管理
+======================= */
+function getComments(slug){
+  try { return JSON.parse(localStorage.getItem("comments_"+slug) || "[]"); } catch (e) { return []; }
+}
+function saveComment(slug, name, text){
+  const comments = getComments(slug);
+  comments.push({name,text,date:new Date().toISOString()});
+  localStorage.setItem("comments_"+slug, JSON.stringify(comments));
+}
+function getLikes(slug){
+  return parseInt(localStorage.getItem("likes_"+slug) || "0", 10);
+}
+function addLike(slug){
+  const count = getLikes(slug) + 1;
+  localStorage.setItem("likes_"+slug, count);
+  return count;
 }
 
 /* =======================
@@ -416,6 +479,16 @@ function renderPost(slug){
     <div class="meta">${fmtDate(p.date)} ・ ${(p.tags||[]).map(t=>`<a href="#/tag/${encodeURIComponent(t)}">${escapeHTML(t)}</a>`).join(" / ")}</div>
     <img src="${og}" alt="OG Image for ${escapeHTML(p.title)}" style="width:100%;max-height:300px;object-fit:cover;border-radius:10px;margin:16px 0;">
     <div class="body">${p.content}</div>
+    <div class="like-btn" id="likeBtn">❤️ いいね <span id="likeCount">${getLikes(slug)}</span></div>
+    <div class="comments">
+      <h3>コメント</h3>
+      <div id="commentList"></div>
+      <form class="comment-form" id="commentForm">
+        <input type="text" id="cName" placeholder="名前" required>
+        <textarea id="cText" rows="3" placeholder="コメントを書く…" required></textarea>
+        <button type="submit">投稿</button>
+      </form>
+    </div>
     <div class="meta">
       <a href="#/">← 一覧へ戻る</a> ・
       <a id="shareLink" href="${location.origin+location.pathname}#/post/${encodeURIComponent(slug)}">この記事のリンク</a>
@@ -424,13 +497,49 @@ function renderPost(slug){
   app.innerHTML = "";
   app.appendChild(wrap);
 
+  const likeBtn = $("#likeBtn", wrap);
+  const likeCountEl = $("#likeCount", wrap);
+  likeBtn.addEventListener('click', ()=>{
+    const count = addLike(slug);
+    likeCountEl.textContent = count;
+  });
+
+  const commentList = $("#commentList", wrap);
+  const commentForm = $("#commentForm", wrap);
+  const nameInput = $("#cName", wrap);
+  const textInput = $("#cText", wrap);
+
+  const renderComments = ()=>{
+    const comments = getComments(slug);
+    commentList.innerHTML = "";
+    comments.forEach(c=>{
+      const el = document.createElement('div');
+      el.className = "comment";
+      const when = new Date(c.date).toLocaleString('ja-JP');
+      const body = escapeHTML(c.text).replace(/\n/g,'<br>');
+      el.innerHTML = `<strong>${escapeHTML(c.name)}</strong> <small>${when}</small><div>${body}</div>`;
+      commentList.appendChild(el);
+    });
+  };
+  renderComments();
+
+  commentForm.addEventListener('submit', (e)=>{
+    e.preventDefault();
+    const name = nameInput.value.trim();
+    const text = textInput.value.trim();
+    if(!name || !text){ return; }
+    saveComment(slug, name, text);
+    nameInput.value = "";
+    textInput.value = "";
+    renderComments();
+  });
+
   // 読了進捗
   const prog = $("#progress", wrap);
   const onScroll = ()=>{
     const el = wrap;
-    const rect = el.getBoundingClientRect();
-    const total = el.scrollHeight - window.innerHeight + rect.top;
-    const sc = Math.min(1, Math.max(0, (window.scrollY - (el.offsetTop-10)) / (el.scrollHeight - window.innerHeight)));
+    const total = Math.max(1, el.scrollHeight - window.innerHeight);
+    const sc = Math.min(1, Math.max(0, (window.scrollY - (el.offsetTop - 10)) / total));
     prog.style.width = (sc*100)+"%";
   };
   window.removeEventListener('scroll', onScroll);
